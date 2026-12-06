@@ -168,6 +168,11 @@ export default function Home() {
         .in('season_id', sIds)
         .lt('semana_inicio', tuesdayCutoff);
       setAllGroupDebts(allD.data || []);
+    } else {
+      setAllGroupWorkouts([]);
+      setAllChallenges([]);
+      setAllGroupChallenges([]);
+      setAllGroupDebts([]);
     }
 
     if (s) await loadSeason(s, currentUserId, memberList, g.id);
@@ -268,7 +273,7 @@ export default function Home() {
     if (!nuevoNombreGrupo.trim()) { setMsg('Escribe un nombre para el grupo.'); return; }
     setMsg('Creando grupo...');
     
-    const { data, error } = await supabase.rpc('handle_create_group', { nombre_grupo: nuevoNombreGrupo.trim() });
+    const { error } = await supabase.rpc('handle_create_group', { nombre_grupo: nuevoNombreGrupo.trim() });
     
     if (error) {
       const res = await supabase.from('groups').insert({ nombre: nuevoNombreGrupo.trim(), created_by: session.user.id }).select().single();
@@ -279,6 +284,30 @@ export default function Home() {
     setNuevoNombreGrupo('');
     setMsg('Grupo creado con éxito.');
     await loadData();
+  }
+
+  async function crearTemporada(nombreSeason: string, fechaInicio: string, fechaFin: string) {
+    if (!group) { setMsg('Primero debes pertenecer a un grupo.'); return; }
+    if (!nombreSeason.trim()) { setMsg('Escribe un nombre para la nueva temporada.'); return; }
+    if (!fechaInicio || !fechaFin) { setMsg('Selecciona fecha de inicio y de fin.'); return; }
+    if (fechaFin < fechaInicio) { setMsg('La fecha de fin no puede ser anterior a la de inicio.'); return; }
+
+    setMsg('Creando nueva temporada...');
+    const { error } = await supabase.from('seasons').insert({
+      group_id: group.id,
+      nombre: nombreSeason.trim(),
+      fecha_inicio: fechaInicio,
+      fecha_fin: fechaFin,
+    });
+
+    if (error) {
+      setMsg('Error al crear la temporada: ' + error.message);
+    } else {
+      setMsg(`Temporada "${nombreSeason.trim()}" creada con éxito.`);
+      setChallenge(null);
+      setDiasEntreno(0);
+      await loadGroup(group, session.user.id);
+    }
   }
 
   async function unirseGrupo() {
@@ -357,7 +386,7 @@ export default function Home() {
 
   async function solicitarRevocacion(e: React.FormEvent) {
     e.preventDefault();
-    if (!motivoRevocacion.trim() || !challenge || !group) return;
+    if (!motivoRevocacion.trim() || !challenge || !group || !season) return;
 
     setMsg('Enviando solicitud de cancelación...');
     const { error } = await supabase.from('solicitudes_revocacion').insert([
@@ -375,11 +404,12 @@ export default function Home() {
       setMsg('Solicitud de cancelación enviada al administrador.');
       setMotivoRevocacion('');
       setMostrarModalRevocacion(false);
-      await loadSeason(season!, session.user.id);
+      await loadSeason(season, session.user.id);
     }
   }
 
   async function responderPropuestaImporte(c: Challenge, aprobar: boolean) {
+    if (!season) return;
     const payload = aprobar 
       ? { importe_dia: c.importe_propuesto, importe_propuesto: null, estado_importe: 'aprobado' }
       : { importe_propuesto: null, estado_importe: 'aprobado' };
@@ -388,11 +418,12 @@ export default function Home() {
     if (r.error) setMsg(r.error.message);
     else {
       setMsg(aprobar ? 'Importe aprobado.' : 'Propuesta rechazada.');
-      await loadSeason(season!, session.user.id);
+      await loadSeason(season, session.user.id);
     }
   }
 
   async function responderSolicitudRevocacion(solicitud: SolicitudRevocacion, aprobar: boolean) {
+    if (!season) return;
     if (aprobar) {
       const { error: errChallenge } = await supabase.from('challenges').delete().eq('id', solicitud.challenge_id);
       if (errChallenge) {
@@ -405,7 +436,7 @@ export default function Home() {
       await supabase.from('solicitudes_revocacion').update({ estado: 'rechazada' }).eq('id', solicitud.id);
       setMsg('Solicitud de revocación rechazada.');
     }
-    await loadSeason(season!, session.user.id);
+    await loadSeason(season, session.user.id);
   }
 
   async function crearDeudaManual(userId: string, importe: number, concepto: string) {
@@ -446,13 +477,14 @@ export default function Home() {
   }
 
   async function responderDeudaManual(deudaId: string, aceptar: boolean) {
+    if (!season) return;
     const nuevoEstado = aceptar ? 'aceptada' : 'rechazada';
     const { error } = await supabase.from('deudas_manuales').update({ estado: nuevoEstado }).eq('id', deudaId);
     if (error) {
       setMsg('Error al actualizar la deuda manual: ' + error.message);
     } else {
       setMsg(aceptar ? 'Deuda aceptada correctamente.' : 'Deuda rechazada.');
-      await loadSeason(season!, session.user.id);
+      await loadSeason(season, session.user.id);
     }
   }
 
@@ -491,6 +523,7 @@ export default function Home() {
   }
 
   async function validateWorkout(w: Workout, status: 'aprobado' | 'rechazado', reason = '') {
+    if (!season) return;
     if (w.user_id === session.user.id) {
       setMsg('No puedes validar tu propio entrenamiento. Debe revisarlo otro administrador.');
       return;
@@ -504,13 +537,12 @@ export default function Home() {
     }).eq('id', w.id);
     
     if (r.error) setMsg(r.error.message);
-    else { setReject(null); await loadSeason(season!, session.user.id); }
+    else { setReject(null); await loadSeason(season, session.user.id); }
   }
 
   const isAdmin = !!members.find(m => m.user_id === session?.user?.id && m.rol === 'admin');
   
   const acceptedManualDebts = manualDebts.filter(d => d.estado === 'aceptada');
-  const totalManualDebt = acceptedManualDebts.reduce((a, d) => a + Number(d.importe), 0);
   const totalGrupoDeuda = useMemo(() => {
     const dynamicTotal = debts.reduce((a, d) => {
       const compensacion = manualDebts
@@ -701,7 +733,9 @@ export default function Home() {
 
       {tab === 'grupo' && (
         <GrupoSection 
-          group={group!} 
+          group={group}
+          seasons={seasons}
+          currentSeason={season}
           members={members} 
           isAdmin={isAdmin} 
           promoteAdmin={promoteAdmin} 
@@ -711,6 +745,7 @@ export default function Home() {
           codigoUnirse={codigoUnirse}
           setCodigoUnirse={setCodigoUnirse}
           unirseGrupo={unirseGrupo}
+          onCreateSeason={crearTemporada}
         />
       )}
       
@@ -1047,57 +1082,158 @@ function ComparativasSection({ season, members, workouts, currentSeasonWorkouts,
   );
 }
 
-function GrupoSection({ group, members, isAdmin, promoteAdmin, nuevoNombreGrupo, setNuevoNombreGrupo, crearGrupo, codigoUnirse, setCodigoUnirse, unirseGrupo }: any) {
+function GrupoSection({ 
+  group, 
+  seasons, 
+  currentSeason, 
+  members, 
+  isAdmin, 
+  promoteAdmin, 
+  nuevoNombreGrupo, 
+  setNuevoNombreGrupo, 
+  crearGrupo, 
+  codigoUnirse, 
+  setCodigoUnirse, 
+  unirseGrupo,
+  onCreateSeason
+}: any) {
+  const todayStr = new Date().toISOString().slice(0, 10);
+  const defaultEndStr = useMemo(() => {
+    const d = new Date();
+    d.setMonth(d.getMonth() + 3);
+    return d.toISOString().slice(0, 10);
+  }, []);
+
+  const [seasonName, setSeasonName] = useState('');
+  const [startDate, setStartDate] = useState(todayStr);
+  const [endDate, setEndDate] = useState(defaultEndStr);
+  const [creatingSeason, setCreatingSeason] = useState(false);
+
+  const handleSeasonSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setCreatingSeason(true);
+    await onCreateSeason(seasonName, startDate, endDate);
+    setSeasonName('');
+    setCreatingSeason(false);
+  };
+
   return (
-    <section className="grid2">
-      {group ? (
-        <CardView title="Tu grupo actual">
-          <h3 style={{ margin: '0 0 10px 0' }}>{group.nombre}</h3>
-          <p className="code">{group.codigo_invitacion}</p>
-          <p className="muted">Código de invitación al grupo.</p>
-        </CardView>
-      ) : (
-        <CardView title="Crear o unirse a un grupo">
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-            <div>
-              <h4>Crear grupo</h4>
-              <input 
-                type="text" 
-                placeholder="Nombre del nuevo grupo" 
-                value={nuevoNombreGrupo} 
-                onChange={e => setNuevoNombreGrupo(e.target.value)} 
-                style={{ width: '100%', padding: '8px', marginBottom: '8px' }}
-              />
-              <button onClick={crearGrupo}>Crear grupo</button>
+    <section style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
+      <div className="grid2">
+        {group ? (
+          <CardView title="Tu grupo actual">
+            <h3 style={{ margin: '0 0 10px 0' }}>{group.nombre}</h3>
+            <p className="code">{group.codigo_invitacion}</p>
+            <p className="muted">Código de invitación al grupo.</p>
+          </CardView>
+        ) : (
+          <CardView title="Crear o unirse a un grupo">
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+              <div>
+                <h4>Crear grupo</h4>
+                <input 
+                  type="text" 
+                  placeholder="Nombre del nuevo grupo" 
+                  value={nuevoNombreGrupo} 
+                  onChange={e => setNuevoNombreGrupo(e.target.value)} 
+                  style={{ width: '100%', padding: '8px', marginBottom: '8px' }}
+                />
+                <button onClick={crearGrupo}>Crear grupo</button>
+              </div>
+              <hr style={{ border: '0.5px solid #333', margin: '8px 0' }} />
+              <div>
+                <h4>Unirme con código</h4>
+                <input 
+                  type="text" 
+                  placeholder="Código de 6 caracteres" 
+                  value={codigoUnirse} 
+                  onChange={e => setCodigoUnirse(e.target.value)} 
+                  style={{ width: '100%', padding: '8px', marginBottom: '8px' }}
+                />
+                <button onClick={unirseGrupo}>Unirme al grupo</button>
+              </div>
             </div>
-            <hr style={{ border: '0.5px solid #333', margin: '8px 0' }} />
-            <div>
-              <h4>Unirme con código</h4>
-              <input 
-                type="text" 
-                placeholder="Código de 6 caracteres" 
-                value={codigoUnirse} 
-                onChange={e => setCodigoUnirse(e.target.value)} 
-                style={{ width: '100%', padding: '8px', marginBottom: '8px' }}
-              />
-              <button onClick={unirseGrupo}>Unirme al grupo</button>
-            </div>
+          </CardView>
+        )}
+
+        <CardView title="Miembros y Roles">
+          <div className="list">
+            {members.length ? members.map((m: Member) => (
+              <div className="row" key={m.user_id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', margin: '8px 0' }}>
+                <span>👤 {m.profile?.nombre} <b>({m.rol})</b></span>
+                {isAdmin && m.rol !== 'admin' && (
+                  <button className="ghost" onClick={() => promoteAdmin(m.user_id)}>Hacer Admin</button>
+                )}
+              </div>
+            )) : <p className="muted">No perteneces a ningún grupo activo.</p>}
           </div>
         </CardView>
-      )}
+      </div>
 
-      <CardView title="Miembros y Roles">
-        <div className="list">
-          {members.length ? members.map((m: Member) => (
-            <div className="row" key={m.user_id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', margin: '8px 0' }}>
-              <span>👤 {m.profile?.nombre} <b>({m.rol})</b></span>
-              {isAdmin && m.rol !== 'admin' && (
-                <button className="ghost" onClick={() => promoteAdmin(m.user_id)}>Hacer Admin</button>
-              )}
+      {group && isAdmin && (
+        <CardView title="Gestión de Temporadas (Seasons)">
+          <form onSubmit={handleSeasonSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem', maxWidth: '480px' }}>
+            <label>
+              Nombre de la nueva temporada
+              <input
+                type="text"
+                placeholder="Ej. Temporada 2027 - Invierno"
+                value={seasonName}
+                onChange={e => setSeasonName(e.target.value)}
+                required
+                style={{ width: '100%', padding: '8px', marginTop: '4px' }}
+              />
+            </label>
+
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.8rem' }}>
+              <label>
+                Fecha de inicio
+                <input
+                  type="date"
+                  value={startDate}
+                  onChange={e => setStartDate(e.target.value)}
+                  required
+                  style={{ width: '100%', padding: '8px', marginTop: '4px' }}
+                />
+              </label>
+              <label>
+                Fecha de fin
+                <input
+                  type="date"
+                  value={endDate}
+                  onChange={e => setEndDate(e.target.value)}
+                  required
+                  style={{ width: '100%', padding: '8px', marginTop: '4px' }}
+                />
+              </label>
             </div>
-          )) : <p className="muted">No perteneces a ningún grupo activo.</p>}
-        </div>
-      </CardView>
+
+            <button type="submit" disabled={creatingSeason}>
+              {creatingSeason ? 'Creando temporada...' : '➕ Crear nueva season'}
+            </button>
+          </form>
+
+          {seasons?.length > 0 && (
+            <div style={{ marginTop: '1.25rem', paddingTop: '1rem', borderTop: '1px solid #333' }}>
+              <small style={{ color: '#888', display: 'block', marginBottom: '0.5rem' }}>Temporadas registradas en el grupo:</small>
+              <div className="list">
+                {seasons.map((s: Season) => (
+                  <div key={s.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '6px 0', borderBottom: '1px solid #222' }}>
+                    <span>
+                      <b>{s.nombre}</b> <small style={{ color: '#888' }}>({formatDate(s.fecha_inicio)} - {formatDate(s.fecha_fin)})</small>
+                    </span>
+                    {currentSeason?.id === s.id && (
+                      <span style={{ fontSize: '0.75rem', background: '#1e3a29', color: '#4ade80', padding: '2px 8px', borderRadius: '999px' }}>
+                        Activa
+                      </span>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </CardView>
+      )}
     </section>
   );
 }
