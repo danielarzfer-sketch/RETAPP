@@ -1604,3 +1604,49 @@ function AuthSection(p: any) {
         />
 
         {!p.isRecovering && (
+          <input 
+            type="password" 
+            placeholder="Contraseña" 
+            value={p.password} 
+            onChange={e => p.setPassword(e.target.value)} 
+          />
+        )}
+
+        <button onClick={p.isRecovering ? p.onRecover : p.submit}>
+          {p.isRecovering 
+            ? 'Enviar enlace de recuperación' 
+            : p.login 
+              ? 'Entrar' 
+              : 'Registrarme'}
+        </button>
+
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', marginTop: '10px' }}>
+          <button 
+            className="link" 
+            onClick={() => {
+              p.setIsRecovering(!p.isRecovering);
+            }}
+          >
+            {p.isRecovering 
+              ? 'Volver al inicio de sesión' 
+              : '¿Has olvidado tu contraseña?'}
+          </button>
+
+          {!p.isRecovering && (
+            <button className="link" onClick={() => p.setLogin(!p.login)}>
+              {p.login ? 'Crear una cuenta' : 'Ya tengo cuenta'}
+            </button>
+          )}
+        </div>
+      </div>
+    </main>
+  );
+}
+
+function CardView({ title, children }: any) {
+  return <div className="card" style={{ padding: '1rem', borderRadius: '8px', border: '1px solid #333' }}><h2>{title}</h2>{children}</div>;
+}
+
+function NoticeView({ text }: { text: string }) {
+  return <div className="notice" style={{ padding: '0.5rem', background: '#333', borderRadius: '4px', margin: '0.5rem 0' }}>{text}</div>;
+}
