@@ -1496,7 +1496,6 @@ function CardView({ title, children }: any) {
 function NoticeView({ text }: { text: string }) {
   return <div className="notice" style={{ padding: '0.5rem', background: '#333', borderRadius: '4px', margin: '0.5rem 0' }}>{text}</div>;
 }
-'use client'
 
 import { useState } from 'react'
 import { createClientComponentClient } from '@supabase/auth-helpers-nextjs'
