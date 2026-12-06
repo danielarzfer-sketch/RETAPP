@@ -43,26 +43,41 @@ type Debt = { season_id: string; user_id: string; semana_inicio: string; importe
 
 const supabase = createClient();
 const money = (n: number) => `${Number(n || 0).toFixed(2)} €`;
-const formatDate = (s: string) => new Date(s + 'T00:00:00').toLocaleDateString('es-ES', { day: '2-digit', month: '2-digit', year: 'numeric' });
+
+const parseLocalDate = (s: string) => {
+  const clean = (s || '').slice(0, 10);
+  const [y, m, d] = clean.split('-').map(Number);
+  if (!y || !m || !d) return new Date();
+  return new Date(y, m - 1, d, 0, 0, 0, 0);
+};
+
+const toLocalISO = (d: Date) => {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+};
+
+const formatDate = (s: string) =>
+  parseLocalDate(s).toLocaleDateString('es-ES', { day: '2-digit', month: '2-digit', year: 'numeric' });
 
 const getMondayOfCurrentWeek = () => {
   const d = new Date();
+  d.setHours(0, 0, 0, 0);
   const day = d.getDay();
   const diff = d.getDate() - day + (day === 0 ? -6 : 1);
-  const monday = new Date(d);
-  monday.setDate(diff);
-  return monday.toISOString().split('T')[0];
+  const monday = new Date(d.getFullYear(), d.getMonth(), diff);
+  return toLocalISO(monday);
 };
 
 const getLastTuesdayCutoff = () => {
   const d = new Date();
+  d.setHours(0, 0, 0, 0);
   const day = d.getDay();
   let diffDays = day - 2;
   if (diffDays < 0) diffDays += 7;
-  const tuesday = new Date(d);
-  tuesday.setDate(d.getDate() - diffDays);
-  tuesday.setHours(0, 0, 0, 0);
-  return tuesday.toISOString().split('T')[0];
+  const tuesday = new Date(d.getFullYear(), d.getMonth(), d.getDate() - diffDays);
+  return toLocalISO(tuesday);
 };
 
 export default function Home() {
@@ -104,7 +119,7 @@ export default function Home() {
   const [workoutForm, setWorkoutForm] = useState({ 
     tipo: 'carrera', 
     tipoPersonalizado: '',
-    fecha: new Date().toISOString().slice(0, 10), 
+    fecha: toLocalISO(new Date()), 
     duracion: 40, 
     file: null as File | null 
   });
@@ -800,7 +815,7 @@ function InicioSection({ profile, season, challenge, total, myWorkouts, workouts
 
   const totalThisMonth = myWorkouts.filter((w: Workout) => {
     if (w.estado !== 'aprobado') return false;
-    const d = new Date(w.fecha + 'T00:00:00');
+    const d = parseLocalDate(w.fecha);
     return d.getFullYear() === currentYear && d.getMonth() === currentMonth;
   }).length;
 
@@ -810,15 +825,14 @@ function InicioSection({ profile, season, challenge, total, myWorkouts, workouts
     if (!season) return 0;
     const userWorkouts = allGroupWorkouts.filter((w: Workout) => w.user_id === userId);
     
-    let current = new Date(season.fecha_inicio + 'T00:00:00');
-    const endDate = new Date(season.fecha_fin + 'T00:00:00');
+    let current = parseLocalDate(season.fecha_inicio);
+    const endDate = parseLocalDate(season.fecha_fin);
     let totalExtras = 0;
 
     while (current <= endDate) {
-      const startStr = current.toISOString().split('T')[0];
-      const endTemp = new Date(current);
-      endTemp.setDate(endTemp.getDate() + 6);
-      const endStr = endTemp.toISOString().split('T')[0];
+      const startStr = toLocalISO(current);
+      const endTemp = new Date(current.getFullYear(), current.getMonth(), current.getDate() + 6);
+      const endStr = toLocalISO(endTemp);
 
       const weekWorkouts = userWorkouts.filter((w: Workout) => w.fecha >= startStr && w.fecha <= endStr);
       
@@ -829,7 +843,7 @@ function InicioSection({ profile, season, challenge, total, myWorkouts, workouts
         totalExtras += (weekWorkouts.length - targetDays);
       }
 
-      current.setDate(current.getDate() + 7);
+      current = new Date(current.getFullYear(), current.getMonth(), current.getDate() + 7);
     }
     return totalExtras;
   }, [allGroupWorkouts, allGroupChallenges, season, userId]);
@@ -880,19 +894,16 @@ function StatView({ n, t, bg, color }: { n: any; t: string; bg?: string; color?:
 }
 
 function ComparativasSection({ season, members, workouts, currentSeasonWorkouts, allChallenges, allGroupChallenges, allGroupDebts }: any) {
-  const [selectedWeekStart, setSelectedWeekStart] = useState<string>(getMondayOfCurrentWeek());
-
   const seasonWeeks = useMemo(() => {
     if (!season) return [];
     const weeks: { label: string; start: string; end: string }[] = [];
-    let current = new Date(season.fecha_inicio + 'T00:00:00');
-    const endDate = new Date(season.fecha_fin + 'T00:00:00');
+    let current = parseLocalDate(season.fecha_inicio);
+    const endDate = parseLocalDate(season.fecha_fin);
 
     while (current <= endDate) {
-      const startStr = current.toISOString().split('T')[0];
-      const endTemp = new Date(current);
-      endTemp.setDate(endTemp.getDate() + 6);
-      const endStr = endTemp.toISOString().split('T')[0];
+      const startStr = toLocalISO(current);
+      const endTemp = new Date(current.getFullYear(), current.getMonth(), current.getDate() + 6);
+      const endStr = toLocalISO(endTemp);
 
       weeks.push({
         label: `Semana del ${formatDate(startStr)} al ${formatDate(endStr)}`,
@@ -900,15 +911,23 @@ function ComparativasSection({ season, members, workouts, currentSeasonWorkouts,
         end: endStr
       });
 
-      current.setDate(current.getDate() + 7);
+      current = new Date(current.getFullYear(), current.getMonth(), current.getDate() + 7);
     }
     return weeks;
   }, [season]);
 
+  const [selectedWeekStart, setSelectedWeekStart] = useState<string>(getMondayOfCurrentWeek());
+
+  useEffect(() => {
+    if (seasonWeeks.length > 0 && !seasonWeeks.some(w => w.start === selectedWeekStart)) {
+      setSelectedWeekStart(seasonWeeks[0].start);
+    }
+  }, [seasonWeeks, selectedWeekStart]);
+
   const chartData = useMemo(() => {
     const months: Record<string, any> = {};
     workouts.forEach((w: Workout) => {
-      const date = new Date(w.fecha);
+      const date = parseLocalDate(w.fecha);
       const monthKey = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
       if (!months[monthKey]) {
         months[monthKey] = { month: monthKey };
@@ -939,7 +958,7 @@ function ComparativasSection({ season, members, workouts, currentSeasonWorkouts,
 
       const attendance = daysOfWeek.map((dayIdx) => {
         const hasDone = userWorkouts.some((w: Workout) => {
-          const d = new Date(w.fecha + 'T00:00:00');
+          const d = parseLocalDate(w.fecha);
           const day = d.getDay();
           const adjustedDay = day === 0 ? 6 : day - 1;
           return adjustedDay === dayIdx;
@@ -958,14 +977,13 @@ function ComparativasSection({ season, members, workouts, currentSeasonWorkouts,
     if (!season) return [];
 
     let weeksList: { start: string; end: string }[] = [];
-    let current = new Date(season.fecha_inicio + 'T00:00:00');
-    const endDate = new Date(season.fecha_fin + 'T00:00:00');
+    let current = parseLocalDate(season.fecha_inicio);
+    const endDate = parseLocalDate(season.fecha_fin);
     while (current <= endDate) {
-      const startStr = current.toISOString().split('T')[0];
-      const endTemp = new Date(current);
-      endTemp.setDate(endTemp.getDate() + 6);
-      weeksList.push({ start: startStr, end: endTemp.toISOString().split('T')[0] });
-      current.setDate(current.getDate() + 7);
+      const startStr = toLocalISO(current);
+      const endTemp = new Date(current.getFullYear(), current.getMonth(), current.getDate() + 6);
+      weeksList.push({ start: startStr, end: toLocalISO(endTemp) });
+      current = new Date(current.getFullYear(), current.getMonth(), current.getDate() + 7);
     }
 
     const tuesdayCutoff = getLastTuesdayCutoff();
@@ -1097,11 +1115,11 @@ function GrupoSection({
   unirseGrupo,
   onCreateSeason
 }: any) {
-  const todayStr = new Date().toISOString().slice(0, 10);
+  const todayStr = toLocalISO(new Date());
   const defaultEndStr = useMemo(() => {
     const d = new Date();
     d.setMonth(d.getMonth() + 3);
-    return d.toISOString().slice(0, 10);
+    return toLocalISO(d);
   }, []);
 
   const [seasonName, setSeasonName] = useState('');
@@ -1586,49 +1604,3 @@ function AuthSection(p: any) {
         />
 
         {!p.isRecovering && (
-          <input 
-            type="password" 
-            placeholder="Contraseña" 
-            value={p.password} 
-            onChange={e => p.setPassword(e.target.value)} 
-          />
-        )}
-
-        <button onClick={p.isRecovering ? p.onRecover : p.submit}>
-          {p.isRecovering 
-            ? 'Enviar enlace de recuperación' 
-            : p.login 
-              ? 'Entrar' 
-              : 'Registrarme'}
-        </button>
-
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', marginTop: '10px' }}>
-          <button 
-            className="link" 
-            onClick={() => {
-              p.setIsRecovering(!p.isRecovering);
-            }}
-          >
-            {p.isRecovering 
-              ? 'Volver al inicio de sesión' 
-              : '¿Has olvidado tu contraseña?'}
-          </button>
-
-          {!p.isRecovering && (
-            <button className="link" onClick={() => p.setLogin(!p.login)}>
-              {p.login ? 'Crear una cuenta' : 'Ya tengo cuenta'}
-            </button>
-          )}
-        </div>
-      </div>
-    </main>
-  );
-}
-
-function CardView({ title, children }: any) {
-  return <div className="card" style={{ padding: '1rem', borderRadius: '8px', border: '1px solid #333' }}><h2>{title}</h2>{children}</div>;
-}
-
-function NoticeView({ text }: { text: string }) {
-  return <div className="notice" style={{ padding: '0.5rem', background: '#333', borderRadius: '4px', margin: '0.5rem 0' }}>{text}</div>;
-}
